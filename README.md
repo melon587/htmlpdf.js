@@ -4,16 +4,18 @@
 
 [English](./README.md) | [中文文档](./README.zh-CN.md)
 
-**Write HTML, get PDF. No PDF knowledge required.**
+**Export multi-page PDFs from HTML, entirely in the browser.**
 
-htmlpdfx.js is a pure front-end HTML-to-PDF library. You write HTML and CSS as you normally would — the library handles all the PDF internals. No server, no Puppeteer, no learning jsPDF APIs.
+Turn your existing HTML into quotes, invoices, or reports with selectable, searchable text and table headers that repeat across pages. No PDF server or separate template required.
+
+**[Try the live demo](https://melon587.github.io/htmlpdf.js/demo.html)** · [Documentation](https://melon587.github.io/htmlpdf.js/)
 
 ```javascript
 import { htmlpdf } from 'htmlpdfx.js';
 const blob = await htmlpdf(document.getElementById('content'));
 ```
 
-That's it. Your HTML becomes a PDF, styled exactly as it looks in the browser.
+In the demo, click **Download PDF**, then look for repeated table headers and try selecting text in the exported file.
 
 ---
 

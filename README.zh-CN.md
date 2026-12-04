@@ -4,16 +4,18 @@
 
 [English](./README.md) | [中文文档](./README.zh-CN.md)
 
-**写 HTML，得到 PDF。无需了解任何 PDF 知识。**
+**直接在浏览器里把 HTML 导出为多页 PDF。**
 
-htmlpdfx.js 是一个纯前端的 HTML 转 PDF 库。你只需像平时一样写 HTML 和 CSS，库负责处理所有 PDF 细节。不需要服务器，不需要 Puppeteer，不需要学习 jsPDF API。
+用现有的 HTML 导出报价单、发票或报表：PDF 文字可选中、可搜索，长表格跨页时可重复表头。不用搭 PDF 服务，也不用维护第二套模板。
+
+**[在线试用](https://melon587.github.io/htmlpdf.js/demo.html)** · [官方文档](https://melon587.github.io/htmlpdf.js/)
 
 ```javascript
 import { htmlpdf } from 'htmlpdfx.js';
 const blob = await htmlpdf(document.getElementById('content'));
 ```
 
-就这些。你的 HTML 会变成 PDF，样式与浏览器中完全一致。
+在演示页点击 **Download PDF**，打开导出的文件，翻页看看表头是否重复，也可以试着选中 PDF 里的文字。
 
 ---
 
