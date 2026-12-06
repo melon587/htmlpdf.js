@@ -1,7 +1,7 @@
 {
   "name": "htmlpdfx.js",
   "version": "1.0.10",
-  "description": "A lightweight HTML to PDF converter library based on jsPDF, supporting custom fonts, page breaks, repeat headers, and multi-page rendering",
+  "description": "Browser HTML-to-PDF with real selectable text. Use it instead of html2canvas or hand-written jsPDF.",
   "main": "dist/htmlpdf.js",
   "module": "dist/htmlpdf.esm.js",
   "types": "htmlpdf.d.ts",
