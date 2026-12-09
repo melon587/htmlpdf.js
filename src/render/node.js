@@ -13,6 +13,7 @@ import {
   drawBackground,
   pushAncestorClips,
   popAncestorClips,
+  getBackgroundHeight,
 } from './background';
 import { drawBorder } from './border';
 import { drawImage } from './image';
@@ -85,7 +86,7 @@ export function renderNode({
   const relativeYmm = toMM(relativeYpx);
 
   // 2. 边界检查：跳过完全在当前页之外的节点
-  if (relativeYmm < 0 && relativeYmm + toMM(node.height) <= 0) {
+  if (relativeYmm < 0 && relativeYmm + toMM(getBackgroundHeight(node)) <= 0) {
     return;
   }
 

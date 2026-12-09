@@ -176,7 +176,94 @@ function resolveBgLayers(bgImage) {
   return [];
 }
 
+/**
+ * 根据与绘制相同的页内裁剪范围生成渐变片段
+ * @param {Object} params - 页内节点、上下文及裁剪范围
+ * @returns {Array<Object>} 从底层到顶层的渐变图片
+ */
+export function prepareBackgroundGradients({
+  node,
+  ctx,
+  clipTop = 0,
+  clipBottom,
+  isLastSpill = true,
+}) {
+  const { toMM } = ctx;
+  const nodeTop = toMM(node.y);
+  const nodeBottom = toMM(node.y + getBackgroundHeight(node));
+  const drawTop = Math.max(nodeTop, clipTop);
+  const drawBottom = Math.min(
+    node.rowBackgroundRects || isLastSpill ? nodeBottom : Infinity,
+    clipBottom,
+  );
+  const layers = [];
+
+  if (drawBottom > drawTop) {
+    const natW = Math.round(node.width);
+    const natH = Math.round(node.height);
+    const nodeHeightMM = toMM(node.y + node.height) - nodeTop;
+    const ratioTop = (drawTop - nodeTop) / nodeHeightMM;
+    const ratioBottom = (drawBottom - nodeTop) / nodeHeightMM;
+    const srcY = Math.round(ratioTop * natH);
+    const srcH = Math.round((ratioBottom - ratioTop) * natH);
+    if (natW > 0 && natH > 0 && nodeHeightMM > 0 && srcH > 0) {
+      const bgLayers = resolveBgLayers(node.style.backgroundImage);
+      for (let i = bgLayers.length - 1; i >= 0; i -= 1) {
+        const { gradient, renderSlice } = bgLayers[i];
+        layers.push(renderSlice({ gradient, natW, natH, srcY, srcH }));
+      }
+    }
+  }
+
+  return layers;
+}
+
 // ─── 主函数 ───────────────────────────────────────────────────────────────────
+
+/**
+ * 计算背景覆盖高度，行背景包含从该行开始的跨行单元格。
+ * @param {Object} node - 页内节点
+ * @returns {number} 背景覆盖高度（px）
+ */
+export function getBackgroundHeight(node) {
+  const { height, rowBackgroundRects } = node;
+
+  return rowBackgroundRects
+    ? rowBackgroundRects.reduce(
+        (bottom, rect) => Math.max(bottom, rect.y + rect.height),
+        height,
+      )
+    : height;
+}
+
+/**
+ * 将行背景裁剪为直属单元格的并集，普通节点仍使用原圆角裁剪。
+ * @param {Object} params - 节点、坐标转换与背景裁剪路径
+ * @returns {void}
+ */
+function applyBackgroundClip({ node, ctx, clipTop, clipBottom, clipArgs }) {
+  const { rowBackgroundRects } = node;
+  if (rowBackgroundRects) {
+    const { doc, toMM, toPdfX, toPdfYmm } = ctx;
+    for (const { x, y, width, height } of rowBackgroundRects) {
+      const top = Math.max(toMM(node.y + y), clipTop);
+      const bottom = Math.min(toMM(node.y + y + height), clipBottom);
+      if (bottom > top) {
+        doc.rect(
+          toPdfX(node.x + x),
+          toPdfYmm(top),
+          toMM(width),
+          bottom - top,
+          null,
+        );
+      }
+    }
+    doc.clip();
+    doc.discardPath();
+  } else {
+    applyRadiusClip(clipArgs);
+  }
+}
 
 /**
  * 绘制背景色、渐变背景和背景图
@@ -202,14 +289,20 @@ export function drawBackground({
 }) {
   const { doc, toMM, toPdfX, toPdfYmm } = ctx;
   const { style } = node;
+
+  if (node.rowBackgroundRects?.length === 0) return;
+
   const nodeTop = toMM(node.y);
-  const nodeBottom = toMM(node.y + node.height);
+  const nodeBottom = toMM(node.y + getBackgroundHeight(node));
 
   // drawTop：节点顶部与 clipTop（repeat-header 底部）取较大值，避免画进 header 区域
   const drawTop = Math.max(nodeTop, clipTop);
   // 中间 spill 页：背景延伸到整页高度；最后一页：到节点实际底部
   // 两者都需要与 clipBottom 取较小值，防止节点底部早于页底部时多画一段空白
-  const drawBottom = Math.min(isLastSpill ? nodeBottom : Infinity, clipBottom);
+  const drawBottom = Math.min(
+    node.rowBackgroundRects || isLastSpill ? nodeBottom : Infinity,
+    clipBottom,
+  );
   if (drawBottom <= drawTop) return;
 
   const x = toPdfX(node.x);
@@ -237,6 +330,7 @@ export function drawBackground({
     isFirstPage,
     isLastPage,
   };
+  const backgroundClipArgs = { node, ctx, clipTop, clipBottom, clipArgs };
 
   // 1. 先画背景色
   const color = parseColor(style.backgroundColor);
@@ -247,42 +341,31 @@ export function drawBackground({
       doc.setGState(new GState({ opacity: color[3] }));
     }
 
-    applyRadiusClip(clipArgs);
+    applyBackgroundClip(backgroundClipArgs);
     doc.rect(x, y, w, h, 'F');
     doc.restoreGraphicsState();
   }
 
   // 2. 渐变背景层（支持多层，从底层到顶层渲染）
-  const bgLayers = resolveBgLayers(style.backgroundImage);
+  const bgLayers = ctx.rasterResources
+    ? ctx.rasterResources.gradients
+    : prepareBackgroundGradients({
+        node,
+        ctx,
+        clipTop,
+        clipBottom,
+        isLastSpill,
+      });
 
   if (bgLayers.length > 0) {
-    const natW = Math.round(node.width);
-    const natH = Math.round(node.height);
-    const nodeHeightMM = nodeBottom - nodeTop;
-    const ratioTop = (drawTop - nodeTop) / nodeHeightMM;
-    const ratioBottom = (drawBottom - nodeTop) / nodeHeightMM;
-    const srcY = Math.round(ratioTop * natH);
-    const srcH = Math.round((ratioBottom - ratioTop) * natH);
-
-    if (natW > 0 && natH > 0 && nodeHeightMM > 0 && srcH > 0) {
-      // CSS 规范：先声明的层在最上面；从后往前渲染保证 z 顺序正确
-      for (let i = bgLayers.length - 1; i >= 0; i -= 1) {
-        const { gradient, renderSlice } = bgLayers[i];
-        const { dataUrl, format } = renderSlice({
-          gradient,
-          natW,
-          natH,
-          srcY,
-          srcH,
-        });
-        try {
-          doc.saveGraphicsState();
-          applyRadiusClip(clipArgs);
-          doc.addImage(dataUrl, format, x, y, w, h);
-          doc.restoreGraphicsState();
-        } catch (e) {
-          console.warn('[htmlpdf] gradient addImage failed:', e);
-        }
+    for (const { dataUrl, format } of bgLayers) {
+      try {
+        doc.saveGraphicsState();
+        applyBackgroundClip(backgroundClipArgs);
+        doc.addImage(dataUrl, format, x, y, w, h);
+        doc.restoreGraphicsState();
+      } catch (e) {
+        console.warn('[htmlpdf] gradient addImage failed:', e);
       }
     }
   }
@@ -314,7 +397,7 @@ export function drawBackground({
 
       try {
         doc.saveGraphicsState();
-        applyRadiusClip(clipArgs);
+        applyBackgroundClip(backgroundClipArgs);
         doc.addImage(
           node.bgSrc,
           node.bgFormat || 'JPEG',

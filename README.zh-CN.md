@@ -66,6 +66,18 @@ a.click();
 
 ## 📖 使用示例
 
+### 可选 Worker 模式
+
+```javascript
+const blob = await htmlpdf(element, {
+  worker: true,
+});
+```
+
+`worker` 默认 `false`，开启后才异步加载包内独立的 `dist/htmlpdf.worker.js`，后续复用，无需配置 URL。通过 script 标签使用时将 Worker 与主库同目录部署；ESM 产物提供 Vite/Webpack 可识别的静态 `new URL(..., import.meta.url)` 资源引用。需要 HTTP(S) 和允许 Worker 地址的 CSP；跨域 CDN 主库需注意 classic Worker 的同源限制。Worker 执行 jsPDF 字体注册、绘制、压缩和输出；DOM 测量、分页及图片/渐变准备仍在主线程。不承诺导出更快，主要减少绘制阶段的页面阻塞。
+
+Worker 模式不接受 `header.render`、`footer.render` 或 `beforeOutput`，配置这些回调时会报错；需要直接操作 jsPDF 时继续使用默认模式。页眉页脚可仅设置 `height` 预留空白区域。实现边界和迁移记录见仓库 `WORKER.md`，对比示例见 `examples/worker.html`。
+
 ### 基础配置
 
 ```javascript

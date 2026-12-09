@@ -66,6 +66,18 @@ a.click();
 
 ## 📖 Usage Examples
 
+### Optional Worker Mode
+
+```javascript
+const blob = await htmlpdf(element, {
+  worker: true,
+});
+```
+
+Worker mode defaults to `false`. The separate packaged `dist/htmlpdf.worker.js` is loaded asynchronously only when enabled, then reused; no URL configuration is needed. Deploy it alongside the main library for script-tag usage. ESM builds expose a static `new URL(..., import.meta.url)` asset reference for Vite/Webpack. Use HTTP(S) and a CSP that permits the Worker URL; cross-origin script/CDN hosting needs special care because classic Workers require same-origin URLs. PDF font registration, drawing, compression and serialization run in the Worker; DOM measurement, pagination and image/gradient preparation stay on the main thread. This mode targets responsiveness, not guaranteed faster exports.
+
+Worker mode rejects `header.render`, `footer.render` and `beforeOutput`; keep the default mode for direct jsPDF callbacks. Header/footer heights can reserve empty regions. See repository `WORKER.md` for migration details and `examples/worker.html` for a comparison.
+
 ### Basic Configuration
 
 ```javascript

@@ -125,14 +125,15 @@ export interface HeaderFooterConfig {
   height: number;
 
   /**
-   * Render callback invoked once per page.
+   * Render callback invoked once per page. Omit it to reserve an empty region;
+   * Worker mode accepts heights only and rejects render callbacks.
    *
    * Use the `doc` (jsPDF instance) to draw text, lines, or images.
    *
    * @param doc     - The jsPDF document instance.
    * @param info    - Page information (page number, total pages, dimensions).
    */
-  render: (doc: object, info: PageRenderInfo) => void;
+  render?: (doc: object, info: PageRenderInfo) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +145,7 @@ export type ProgressStage =
   | 'clone'
   | 'images'
   | 'fonts'
+  | 'images+fonts'
   | 'paginate'
   | 'render'
   | 'output';
@@ -219,6 +221,15 @@ export function htmlpdf(
  * Options for `htmlpdf()`.
  */
 export interface HtmlpdfOptions {
+  /**
+   * Opt into off-main-thread PDF drawing and serialization.
+   * Loads the packaged Worker on demand; no URL configuration is needed.
+   * Header/footer render and beforeOutput are unsupported.
+   * DOM measurement, pagination, image crops and gradients stay on the main thread.
+   * @default false
+   */
+  worker?: boolean;
+
   /**
    * Output format.
    * @default 'blob'

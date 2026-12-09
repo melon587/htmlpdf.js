@@ -215,7 +215,14 @@ export function expandSpillPlacements(
   const nodeLastPage = buildNodeLastPageMap(nodePlacements);
 
   for (const p of nodePlacements) {
-    const nodeBottomPx = p.node.y + p.node.height;
+    const { rowBackgroundRects } = p.node;
+    const backgroundHeight = rowBackgroundRects
+      ? rowBackgroundRects.reduce(
+          (bottom, rect) => Math.max(bottom, rect.y + rect.height),
+          p.node.height,
+        )
+      : p.node.height;
+    const nodeBottomPx = p.node.y + backgroundHeight;
     const pageInfo = pageStartOffsets.get(p.page);
     const pageContentTopPx = pageInfo ? pageInfo.pageContentTopPx : 0;
     const pageBottomGlobal = pageContentTopPx + contentHeightPx;
@@ -223,7 +230,12 @@ export function expandSpillPlacements(
     // 只对有边框或背景的 element 节点展开（text 节点不需要跨页 bg/border）
     if (p.node.type !== 'element') continue;
 
-    if (nodeBottomPx <= pageBottomGlobal) {
+    if (
+      nodeBottomPx <=
+      (rowBackgroundRects
+        ? (pageInfo?.pageActualBottomPx ?? pageBottomGlobal)
+        : pageBottomGlobal)
+    ) {
       continue;
     }
 
@@ -232,10 +244,11 @@ export function expandSpillPlacements(
     // - 容器节点：子孙冒泡到更后页时 lastPageByMap 更大
     // - 叶子节点（如 IMG）：子孙 = 自身，靠 lastPageByCoord 推算跨页数
     const lastPageByMap = nodeLastPage.get(p.node._origEl) || p.page;
-    const lastPageByCoord =
-      Math.ceil((nodeBottomPx - pageContentTopPx) / contentHeightPx) +
-      p.page -
-      1;
+    const lastPageByCoord = rowBackgroundRects
+      ? findPageForY(nodeBottomPx - 0.001, pageStartOffsets)
+      : Math.ceil((nodeBottomPx - pageContentTopPx) / contentHeightPx) +
+        p.page -
+        1;
 
     const lastPage = Math.min(
       Math.max(lastPageByMap, lastPageByCoord),
@@ -252,7 +265,7 @@ export function expandSpillPlacements(
       const { tag } = p.node;
       const isCellNode = tag === 'TD' || tag === 'TH';
       const spillHeaderH = spillPageInfo?.headerHeightPx ?? 0;
-      const clipTopPx = isCellNode ? spillHeaderH : 0;
+      const clipTopPx = isCellNode || rowBackgroundRects ? spillHeaderH : 0;
 
       nodeSpills.push({
         page: sp,

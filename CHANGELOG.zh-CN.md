@@ -1,5 +1,17 @@
 # 更新日志
 
+## [Unreleased]
+
+### 新功能
+
+- 新增可选 `worker` 开关，自动按需加载独立 `dist/htmlpdf.worker.js`，无需配置 URL，在 Worker 中执行 jsPDF 字体注册、绘制、压缩和输出。DOM、分页和图片/渐变准备仍在主线程；Worker 模式显式拒绝直接操作 jsPDF 的回调。
+- 新增 Worker 迁移记录、主线程 / Worker 对比示例以及快照和消息客户端测试。
+
+### 调整
+
+- 两种执行模式复用 PDF 绘制循环，拆分图片/渐变准备与 PDF 绘制，不重写分页和 PDF 底层能力。
+- 类型声明补充实际已有的 `images+fonts` 阶段，页眉页脚支持仅配置高度预留区域。
+
 本项目的所有重要变更都会记录在此文件中。
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/spec/v2.0.0.html)。

@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Optional `worker` mode with automatic on-demand loading of the standalone `dist/htmlpdf.worker.js`, without URL configuration, for jsPDF font registration, drawing, compression and serialization. DOM, pagination and raster preparation remain on the main thread; jsPDF callbacks are explicitly rejected in Worker mode.
+- Worker migration notes, a main-thread/Worker comparison example and automated snapshot/client tests.
+
+### Changed
+
+- Share the PDF rendering loop between both execution modes and separate image/gradient preparation from PDF drawing.
+- Type declarations include the existing `images+fonts` progress stage and optional header/footer rendering for height-only regions.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

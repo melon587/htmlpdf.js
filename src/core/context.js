@@ -20,6 +20,19 @@ const PX_TO_MM = 25.4 / 96;
  * @returns {object} 渲染上下文对象
  */
 export function initContext(rootElement, options = {}) {
+  const rootRect = rootElement.getBoundingClientRect();
+
+  return createContext(rootRect.width, options);
+}
+
+/**
+ * 根据已测量宽度创建上下文，Worker 可仅计算布局而不创建文档
+ * @param {number} rootWidth - 原始元素宽度（px）
+ * @param {Object} options - 导出配置
+ * @param {boolean} createDocument - 是否创建 jsPDF 文档
+ * @returns {Object} PDF 上下文
+ */
+export function createContext(rootWidth, options = {}, createDocument = true) {
   const {
     format = 'a4',
     orientation = 'portrait',
@@ -33,10 +46,17 @@ export function initContext(rootElement, options = {}) {
   const headerHeight = header?.height ?? 0;
   const footerHeight = footer?.height ?? 0;
 
-  const doc = new jsPDF({ unit: 'mm', format, orientation, compress });
+  // 布局测量仍复用 jsPDF 的纸张解析，临时文档不注册字体或绘制内容。
+  const measurementDoc = new jsPDF({
+    unit: 'mm',
+    format,
+    orientation,
+    compress,
+  });
+  const doc = createDocument ? measurementDoc : null;
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
+  const pageWidth = measurementDoc.internal.pageSize.getWidth();
+  const pageHeight = measurementDoc.internal.pageSize.getHeight();
 
   // 将 px 的 margin 转换为 mm
   const marginMM = margin * PX_TO_MM;
@@ -47,15 +67,14 @@ export function initContext(rootElement, options = {}) {
     pageHeight - marginMM * 2 - (headerHeight + footerHeight);
 
   // 根元素屏幕宽度 → 计算缩放比例
-  const rootRect = rootElement.getBoundingClientRect();
-  if (rootRect.width === 0) {
+  if (rootWidth === 0) {
     throw new Error(
       '[htmlpdf] Root element has zero width. ' +
         'Ensure the element is visible and laid out before calling htmlpdf().',
     );
   }
 
-  const scale = contentWidth / rootRect.width;
+  const scale = contentWidth / rootWidth;
 
   // 单页内容区高度（px）
   const contentHeightPx = contentHeight / scale;

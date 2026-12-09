@@ -70,7 +70,7 @@ export const TABLE_TAGS = new Set([
  *
  * 一次遍历完成四件事：
  *   1. tableCollapseMap: table → isCollapse（boolean）
- *   2. tableAllCells:    table → { el, rect, brw, bbw }[]（按文档序）
+ *   2. tableAllCells:    table → { bottom, right } 边缘坐标索引（桶内按文档序）
  *      brw = borderRightWidth，bbw = borderBottomWidth（字符串，如 "1px"）
  *   3. cellRectMap:      cell  → DOMRect（O(1) 坐标查询）
  *   4. cellStyleMap:     cell  → { brw, bbw }（O(1) border 查询，无需再调
@@ -96,8 +96,11 @@ function buildTableCache(cloneRoot, win) {
       win.getComputedStyle(table).borderCollapse === 'collapse';
     tableCollapseMap.set(table, isCollapse);
 
-    const cells = [...table.querySelectorAll('td,th')].map((el) => {
-      const rect = el.getBoundingClientRect();
+    const edges = { bottom: new Map(), right: new Map() };
+    [...table.querySelectorAll('td,th')].forEach((el, index) => {
+      const { left, top, right, bottom, width, height } =
+        el.getBoundingClientRect();
+      const rect = { left, top, right, bottom, width, height };
       const cs = win.getComputedStyle(el);
       const brw = cs.borderRightWidth;
       const bbw = cs.borderBottomWidth;
@@ -105,9 +108,18 @@ function buildTableCache(cloneRoot, win) {
       cellStyleMap.set(el, { brw, bbw });
       cellTableMap.set(el, table);
 
-      return { el, rect, brw, bbw };
+      const cell = { el, rect, brw, bbw, index };
+      for (const edge of ['bottom', 'right']) {
+        const key = Math.floor(rect[edge]);
+        const bucket = edges[edge].get(key);
+        if (bucket) {
+          bucket.push(cell);
+        } else {
+          edges[edge].set(key, [cell]);
+        }
+      }
     });
-    tableAllCells.set(table, cells);
+    tableAllCells.set(table, edges);
   }
 
   return {
@@ -138,6 +150,26 @@ function isCollapseTable(cellEl, tableCache) {
 
 /** 坐标容差（px）：处理亚像素对齐误差 */
 const COORD_EPS = 1;
+
+/**
+ * 收集容差范围内边缘坐标桶的候选单元格，精确匹配仍由调用方判断。
+ * @param {Map} edgeMap - 按边缘坐标向下取整建立的索引
+ * @param {number} coordinate - 当前单元格的目标边缘坐标
+ * @returns {Array} 候选单元格（跨桶不保证文档序）
+ */
+function getEdgeCandidates(edgeMap, coordinate) {
+  const candidates = [];
+  for (
+    let key = Math.floor(coordinate - COORD_EPS);
+    key <= Math.floor(coordinate + COORD_EPS);
+    key += 1
+  ) {
+    const bucket = edgeMap.get(key);
+    if (bucket) candidates.push(...bucket);
+  }
+
+  return candidates;
+}
 
 /**
  * 返回"左边紧贴当前格子"的单元格的 borderRightWidth。
@@ -173,19 +205,32 @@ function getPrevCellBorderRight({
     }
   }
 
-  // 2. 同 TR 未找到时，在整张 table 查 rowspan 跨行格子
+  // 2. 同 TR 未找到时，仅查右边缘相邻的坐标桶
   const table = cellTableMap.get(cellEl);
 
   if (table) {
-    for (const { el, rect, brw } of tableAllCells.get(table) ?? []) {
+    let neighbor = null;
+    for (const cell of getEdgeCandidates(
+      tableAllCells.get(table).right,
+      cellRect.left,
+    )) {
+      const { el, rect, brw, index } = cell;
       if (el === cellEl) continue;
 
       const hMatch = Math.abs(rect.right - cellRect.left) <= COORD_EPS;
       const vCovers =
         rect.top <= cellRect.top + COORD_EPS &&
         rect.bottom >= cellRect.bottom - COORD_EPS;
-      if (hMatch && vCovers && brw !== '0px') return brw;
+      if (
+        hMatch &&
+        vCovers &&
+        brw !== '0px' &&
+        (neighbor === null || index < neighbor.index)
+      ) {
+        neighbor = cell;
+      }
     }
+    if (neighbor) return neighbor.brw;
   }
 
   return '0px';
@@ -210,7 +255,12 @@ function getPrevRowCellBorderBottom({
   const table = cellTableMap.get(cellEl);
 
   if (table) {
-    for (const { el, rect, bbw } of tableAllCells.get(table) ?? []) {
+    let neighbor = null;
+    for (const cell of getEdgeCandidates(
+      tableAllCells.get(table).bottom,
+      cellRect.top,
+    )) {
+      const { el, rect, bbw, index } = cell;
       if (el === cellEl) continue;
 
       const vMatch = Math.abs(rect.bottom - cellRect.top) <= COORD_EPS;
@@ -218,8 +268,16 @@ function getPrevRowCellBorderBottom({
         rect.left < cellRect.right - COORD_EPS &&
         rect.right > cellRect.left + COORD_EPS;
 
-      if (vMatch && hOverlap && bbw !== '0px') return bbw;
+      if (
+        vMatch &&
+        hOverlap &&
+        bbw !== '0px' &&
+        (neighbor === null || index < neighbor.index)
+      ) {
+        neighbor = cell;
+      }
     }
+    if (neighbor) return neighbor.bbw;
   }
 
   return '0px';
@@ -359,6 +417,31 @@ function getCellRowSpan(tag, isPseudo, origEl) {
   }
 
   return 1;
+}
+
+/**
+ * 读取行内直属单元格的完整背景区域，坐标相对于行原点。
+ * @param {Element} measEl - 克隆行元素
+ * @param {Object} rect - 行测量矩形
+ * @param {WeakMap} cellRectMap - 已测量的单元格矩形
+ * @returns {Array<Object>} 不包含嵌套表格的单元格区域
+ */
+function getRowBackgroundRects(measEl, rect, cellRectMap) {
+  const rects = [];
+  for (const child of measEl.children) {
+    if (CELL_TAGS.has(child.tagName)) {
+      const cell = cellRectMap.get(child) ?? child.getBoundingClientRect();
+      const { left, top, width, height } = cell;
+      rects.push({
+        x: left - rect.left,
+        y: top - rect.top,
+        width,
+        height,
+      });
+    }
+  }
+
+  return rects;
 }
 
 /**
@@ -537,6 +620,9 @@ function parseElement({
     y,
     width: rect.width,
     height: rect.height,
+    ...(tag === 'TR' && isPseudo === false
+      ? { rowBackgroundRects: getRowBackgroundRects(measEl, rect, cellRectMap) }
+      : {}),
     rowSpanChildMaxHeight: calcRowSpanChildMaxHeight(
       tag,
       isPseudo,
@@ -781,14 +867,19 @@ function initTraversal(cloneRoot) {
   const measWin = cloneRoot.ownerDocument.defaultView;
   const rootRect = cloneRoot.getBoundingClientRect();
   const tableCache = buildTableCache(cloneRoot, measWin);
-
   // clipAncestorCache: measEl → 该节点的子节点所应看到的 clip 祖先数组
   // （即：当前节点若是 clip 祖先则 prepend 自身，否则复用父节点数组）
   const clipAncestorCache = new WeakMap();
   // 根节点不是 clip 上下文，初始化为空数组
   clipAncestorCache.set(cloneRoot, []);
 
-  return { measWin, rootRect, tableCache, clipAncestorCache, nodes: [] };
+  return {
+    measWin,
+    rootRect,
+    tableCache,
+    clipAncestorCache,
+    nodes: [],
+  };
 }
 
 /**
@@ -845,7 +936,6 @@ function traverseNode(origEl, measEl, ctx) {
       overflowClipAncestors: parentAncestors,
     }),
   );
-
   const measChildren = measEl.childNodes;
   // 伪元素没有原始子节点，origChildren 为空 NodeList
   const origChildren = origEl ? origEl.childNodes : [];
