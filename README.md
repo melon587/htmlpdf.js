@@ -6,7 +6,7 @@
 
 **Export multi-page PDFs from HTML, entirely in the browser.**
 
-Turn your existing HTML into quotes, invoices, or reports with selectable, searchable text and table headers that repeat across pages. No PDF server or separate template required.
+[html2pdf.js](https://github.com/eKoopmans/html2pdf.js) and [html2canvas](https://github.com/niklasvh/html2canvas) paint the page into an image and embed that image in a PDF. Text cannot be selected or searched, and small type — especially Chinese — often looks blurry. htmlpdfx.js reads your existing DOM and writes real PDF text: quotes, invoices, and reports stay selectable and searchable, and table headers repeat across pages. No PDF server or separate template required. When a model writes a quote, invoice, or report as HTML, htmlpdfx.js paginates that HTML into a PDF in the browser.
 
 **[Try the live demo](https://melon587.github.io/htmlpdf.js/demo.html)** · [Documentation](https://melon587.github.io/htmlpdf.js/)
 

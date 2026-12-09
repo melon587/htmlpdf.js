@@ -6,7 +6,7 @@
 
 **直接在浏览器里把 HTML 导出为多页 PDF。**
 
-用现有的 HTML 导出报价单、发票或报表：PDF 文字可选中、可搜索，长表格跨页时可重复表头。不用搭 PDF 服务，也不用维护第二套模板。
+[html2pdf.js](https://github.com/eKoopmans/html2pdf.js) 和 [html2canvas](https://github.com/niklasvh/html2canvas) 会先把页面画成图片，再把这张图嵌进 PDF。文字不能选中、不能搜索，小字号（尤其是中文）常常发糊。htmlpdfx.js 读取现有 DOM，写入真正的 PDF 文字：报价单、发票和报表里的文字可选中、可搜索，长表格跨页时表头会重复。不用搭 PDF 服务，也不用维护第二套模板。模型若把报价单、发票或报表写成 HTML，htmlpdfx.js 就在浏览器里把这段 HTML 排成 PDF。
 
 **[在线试用](https://melon587.github.io/htmlpdf.js/demo.html)** · [官方文档](https://melon587.github.io/htmlpdf.js/)
 
