@@ -122,14 +122,14 @@ describe('Worker client', () => {
     vi.stubGlobal('Worker', MockWorker);
   });
 
-  it('accepts no URL and rejects callbacks instead of ignoring them', () => {
+  it('accepts document callbacks for hybrid mode and checks Worker availability', () => {
     expect(() => validateWorkerOptions({})).not.toThrow();
     for (const options of [
       { beforeOutput: () => {} },
       { header: { render: () => {} } },
       { footer: { render: () => {} } },
     ]) {
-      expect(() => validateWorkerOptions(options)).toThrow('callbacks');
+      expect(() => validateWorkerOptions(options)).not.toThrow();
     }
     expect(() => validateWorkerOptions({})).not.toThrow();
     vi.stubGlobal('Worker', undefined);
@@ -150,7 +150,7 @@ describe('Worker client', () => {
     worker.onmessage({ data: { id: a.id, type: 'result', buffer: bytes } });
     expect(await first).toBe(bytes);
     expect(await second).toBe(bytes);
-    expect(tick).toHaveBeenCalledWith('render', 0.9);
+    expect(tick).toHaveBeenCalledWith('render', 0.9, undefined);
     expect(worker.messages).toHaveLength(2);
   });
 

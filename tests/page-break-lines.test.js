@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   findLastTrBottomPx,
+  createTrBottomLookup,
   getPageBreakLines,
 } from '../src/core/page-break-lines.js';
 
@@ -115,6 +116,66 @@ describe('findLastTrBottomPx', () => {
 
   it('空 TR 数组：返回 null', () => {
     expect(findLastTrBottomPx([], 0, 1000)).toBeNull();
+  });
+});
+
+describe('createTrBottomLookup', () => {
+  it('乱序、重叠行及页面边界与旧扫描一致，不改变原数组', () => {
+    const rows = [
+      { y: 70, height: 10 },
+      { y: 0, height: 90 },
+      { y: 100, height: 0 },
+      { y: 50, height: 1000 },
+      { y: 90, height: -20 },
+      { y: NaN, height: 10 },
+      { y: -Infinity, height: 10 },
+      { y: Infinity, height: 10 },
+    ];
+    const original = [...rows];
+    const lookup = createTrBottomLookup(rows);
+    const bounds = [-Infinity, -1, 0, 50, 70, 90, 100, 200, Infinity, NaN];
+    for (const top of bounds) {
+      for (const bottom of bounds) {
+        expect(lookup(top, bottom)).toBe(findLastTrBottomPx(rows, top, bottom));
+      }
+    }
+
+    expect(rows).toEqual(original);
+    expect(lookup(0, 100)).toBe(90);
+    expect(createTrBottomLookup([])(0, 100)).toBeNull();
+  });
+
+  it('确定性乱序行和回退页面查询与旧扫描逐项一致', () => {
+    const rows = Array.from({ length: 600 }, (_, index) => ({
+      y: ((index * 137) % 3000) - 100,
+      height: ((index * 31) % 600) - 20,
+    }));
+    const lookup = createTrBottomLookup(rows);
+    for (let query = 0; query < 500; query += 1) {
+      const top = ((query * 97) % 3500) - 200;
+      const bottom = top + ((query * 53) % 500);
+      expect(lookup(top, bottom)).toBe(findLastTrBottomPx(rows, top, bottom));
+    }
+  });
+
+  it('三万行千页查询只读取一次行数据，闭合线与原扫描一致', () => {
+    let reads = 0;
+    const rows = Array.from({ length: 30000 }, (_, index) => ({
+      get y() {
+        reads += 1;
+
+        return index * 10;
+      },
+      height: 10,
+    }));
+    const lookup = createTrBottomLookup(rows);
+    const initialReads = reads;
+    for (let page = 999; page >= 0; page -= 1) {
+      expect(lookup(page * 300, (page + 1) * 300)).toBe((page + 1) * 300);
+    }
+
+    expect(reads).toBe(initialReads);
+    expect(initialReads).toBeLessThanOrEqual(60000);
   });
 });
 

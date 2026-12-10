@@ -4,13 +4,25 @@
 
 ### Added
 
-- Optional `worker` mode with automatic on-demand loading of the standalone `dist/htmlpdf.worker.js`, without URL configuration, for jsPDF font registration, drawing, compression and serialization. DOM, pagination and raster preparation remain on the main thread; jsPDF callbacks are explicitly rejected in Worker mode.
+- Optional `worker` mode automatically loads the standalone `dist/htmlpdf.worker.js` without URL configuration. Pagination, repeated-header placements and closing-line calculation run in the Worker; without document callbacks, so do jsPDF font registration, drawing, compression and serialization. `header.render`, `footer.render` or `beforeOutput` select hybrid mode with main-thread drawing, callbacks and output using the real jsPDF document. DOM and raster preparation remain on the main thread; faster total exports are not guaranteed.
 - Worker migration notes, a main-thread/Worker comparison example and automated snapshot/client tests.
 
 ### Changed
 
-- Share the PDF rendering loop between both execution modes and separate image/gradient preparation from PDF drawing.
+- Separate main-thread, full Worker and hybrid orchestration internally. Share DOM/resource preparation and the main-thread document lifecycle, keep pagination outside the preparation stage, and separate image/gradient preparation from PDF drawing. The public API and document callback routing remain unchanged.
 - Type declarations include the existing `images+fonts` progress stage and optional header/footer rendering for height-only regions.
+
+### Performance
+
+- Index table-cell right-edge buckets with vertical interval trees to prune collapsed-border neighbor searches in large tables, preserving coordinate tolerance and document-order precedence.
+- Reuse computed styles and element bounds during node parsing, including cached table-cell bounds and parent text styles. Reuse one lazily created DOM Range per parse instead of creating a Range for every text node.
+- Replace repeated linear page-boundary scans with stage-local binary-search indexes for placement assignment, repeated headers and spill expansion. Preserve page selection for overlapping or non-monotonic boundaries.
+- Index table rows by their top coordinate when finding the last complete row on each page for closing lines, avoiding repeated full-table scans without changing the original node order or fallback behavior. Page and closing-line optimizations apply to both main-thread and Worker pagination.
+
+### Diagnostics and Testing
+
+- Centralize debug timing in the main-thread progress tracker, with details for pagination snapshots, plan restoration, render snapshots, Worker execution and round trips. These details are included in elapsed totals, not additional time; round trips include execution, loading, queues and communication.
+- Add regression coverage for indexed border/page/row queries, parsing reuse, main-thread/Worker pagination equivalence and all three execution paths. Verify the built Worker without DOM globals and check Vite asset emission and UMD Worker URL resolution.
 
 All notable changes to this project will be documented in this file.
 

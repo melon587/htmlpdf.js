@@ -13,6 +13,49 @@
 import { matchesSelector } from '../utils';
 
 /**
+ * 按 Map 顺序建立页查询索引，保留重叠区间中最先匹配页的语义。
+ * @param {Map<number, Object>} pageStartOffsets - 完整页边界
+ * @returns {Function} 全局坐标到页码的查询函数
+ */
+export function createPageLookup(pageStartOffsets) {
+  const pages = [];
+  const prefixLimits = [];
+  let limit = -Infinity;
+  for (const [page, info] of pageStartOffsets) {
+    const { pageContentTopPx: top, pageActualBottomPx: bottom } = info;
+    // 原匹配条件等价于 y < max(top, bottom)，前缀最大值支持非单调边界。
+    if (top >= -Infinity) {
+      limit = Math.max(limit, top, bottom > top ? bottom : top);
+    }
+
+    pages.push(page);
+    prefixLimits.push(limit);
+  }
+
+  /**
+   * 二分查找第一个前缀上界大于坐标的页，超出范围时返回末页。
+   * @param {number} y - 全局纵坐标
+   * @returns {number} 页码，空边界表返回 1
+   */
+  function findPageForY(y) {
+    let low = 0;
+    let high = pages.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (y < prefixLimits[mid]) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+
+    return pages[low] ?? pages[pages.length - 1] ?? 1;
+  }
+
+  return findPageForY;
+}
+
+/**
  * 在 linesByPage Map 中追加一条出口线记录
  * @param {Map<number, Array>} linesByPage
  * @param {number} page
@@ -51,6 +94,55 @@ export function findLastTrBottomPx(trNodes, pageTopGlobal, pageBottomGlobal) {
   }
 
   return lastTrBottomPx;
+}
+
+/**
+ * 按行顶部建立查询索引，只检查页内开始的行，不修改原节点顺序。
+ * @param {Array<Object>} trNodes - 表格内的行节点
+ * @returns {Function} 查询页内完整行最大底部的函数
+ */
+export function createTrBottomLookup(trNodes) {
+  const rows = trNodes
+    .filter(({ y }) => y >= -Infinity)
+    .map(({ y, height }) => ({ top: y, bottom: y + height }))
+    .sort((a, b) => a.top - b.top);
+
+  /**
+   * 二分定位页顶部后，检查顶部在页内且底部未越界的候选行。
+   * @param {number} pageTopGlobal - 页顶部全局坐标
+   * @param {number} pageBottomGlobal - 页底部全局坐标
+   * @returns {number|null} 完整行的最大底部，无匹配时返回 null
+   */
+  function findIndexedTrBottom(pageTopGlobal, pageBottomGlobal) {
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (rows[mid].top < pageTopGlobal) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+
+    let lastTrBottomPx = null;
+    for (let i = low; i < rows.length; i += 1) {
+      const { top, bottom } = rows[i];
+      if (top >= pageBottomGlobal) break;
+
+      if (
+        top >= pageTopGlobal &&
+        top < pageBottomGlobal &&
+        bottom <= pageBottomGlobal
+      ) {
+        lastTrBottomPx = Math.max(lastTrBottomPx ?? -Infinity, bottom);
+      }
+    }
+
+    return lastTrBottomPx;
+  }
+
+  return findIndexedTrBottom;
 }
 
 /**
@@ -120,6 +212,7 @@ export function getPageBreakLines({
 
   for (const [tableNode, placements] of placementsByTable) {
     const trNodes = trNodesByTable.get(tableNode._origEl) || [];
+    const findTrBottom = createTrBottomLookup(trNodes);
     const nodeBottomPx = tableNode.y + tableNode.height;
 
     for (const placement of placements) {
@@ -137,11 +230,7 @@ export function getPageBreakLines({
 
       if (tableExceedsPage) {
         // 找最后一个完整 TR 的底部，作为出口线位置
-        const lastTrBottomPx = findLastTrBottomPx(
-          trNodes,
-          pageTopGlobal,
-          pageBottomGlobal,
-        );
+        const lastTrBottomPx = findTrBottom(pageTopGlobal, pageBottomGlobal);
         const exitAtPx =
           lastTrBottomPx !== null ? lastTrBottomPx : pageBottomGlobal;
 

@@ -126,7 +126,8 @@ export interface HeaderFooterConfig {
 
   /**
    * Render callback invoked once per page. Omit it to reserve an empty region;
-   * Worker mode accepts heights only and rejects render callbacks.
+   * With worker enabled, render callbacks select hybrid mode: Worker pagination,
+   * main-thread drawing and output using the real jsPDF document.
    *
    * Use the `doc` (jsPDF instance) to draw text, lines, or images.
    *
@@ -222,10 +223,12 @@ export function htmlpdf(
  */
 export interface HtmlpdfOptions {
   /**
-   * Opt into off-main-thread PDF drawing and serialization.
+   * Opt into Worker pagination, repeated-header placements and closing-line calculation.
    * Loads the packaged Worker on demand; no URL configuration is needed.
-   * Header/footer render and beforeOutput are unsupported.
-   * DOM measurement, pagination, image crops and gradients stay on the main thread.
+   * Without document callbacks, PDF drawing and serialization also run in the Worker.
+   * Header/footer render or beforeOutput select hybrid mode: drawing, callbacks and
+   * serialization stay on the main thread. DOM/resource preparation always stays there.
+   * Does not guarantee faster exports or non-blocking hybrid drawing/output.
    * @default false
    */
   worker?: boolean;

@@ -74,9 +74,18 @@ const blob = await htmlpdf(element, {
 });
 ```
 
-Worker mode defaults to `false`. The separate packaged `dist/htmlpdf.worker.js` is loaded asynchronously only when enabled, then reused; no URL configuration is needed. Deploy it alongside the main library for script-tag usage. ESM builds expose a static `new URL(..., import.meta.url)` asset reference for Vite/Webpack. Use HTTP(S) and a CSP that permits the Worker URL; cross-origin script/CDN hosting needs special care because classic Workers require same-origin URLs. PDF font registration, drawing, compression and serialization run in the Worker; DOM measurement, pagination and image/gradient preparation stay on the main thread. This mode targets responsiveness, not guaranteed faster exports.
+Worker mode defaults to `false`. The separate packaged `dist/htmlpdf.worker.js` is loaded asynchronously only when enabled, then reused; no URL configuration is needed. Deploy it alongside the main library for script-tag usage. ESM builds expose a static `new URL(..., import.meta.url)` asset reference for Vite/Webpack. Use HTTP(S) and a CSP that permits the Worker URL; cross-origin script/CDN hosting needs special care because classic Workers require same-origin URLs. DOM cloning, measurement, table selector matching and image/gradient preparation always stay on the main thread.
 
-Worker mode rejects `header.render`, `footer.render` and `beforeOutput`; keep the default mode for direct jsPDF callbacks. Header/footer heights can reserve empty regions. See repository `WORKER.md` for migration details and `examples/worker.html` for a comparison.
+When enabled, document callbacks automatically select the execution mode:
+
+| Configuration | Worker | Main thread |
+| --- | --- | --- |
+| No `header.render`, `footer.render` or `beforeOutput` function | Pagination, repeated-header placements, closing-line calculation, jsPDF font registration, drawing, compression and serialization | DOM/resource preparation and output-format conversion |
+| Any of those functions (hybrid mode) | Pagination, repeated-header placements and closing-line calculation | DOM/resource preparation, font registration, body drawing, all document callbacks, compression and serialization |
+
+Hybrid callbacks still receive the real jsPDF instance, preserving drawing methods, plugins and asynchronous `beforeOutput`. Functions are never serialized or ignored. Header/footer heights alone and `onProgress` do not trigger hybrid mode. With `worker: false`, the entire pipeline stays on the main thread.
+
+Faster exports are not guaranteed: snapshot copying, communication and initial loading have costs, and DOM measurement may still block. Hybrid mode also keeps body drawing and serialization on the main thread, so those stages can still block the UI. Choose based on document size and callback requirements. See repository `WORKER.md` for migration details and `examples/worker.html` for a comparison.
 
 ### Basic Configuration
 

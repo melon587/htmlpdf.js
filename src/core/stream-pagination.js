@@ -22,6 +22,7 @@ import {
   shouldSkipOriginalHeader,
   generateRepeatHeaderPlacements,
 } from './repeat-header';
+import { createPageLookup } from './page-break-lines';
 
 /**
  * placement 同页渲染顺序权重
@@ -210,6 +211,7 @@ export function expandSpillPlacements(
   totalPagesCount,
 ) {
   const spillPlacements = [];
+  const findPageForY = createPageLookup(pageStartOffsets);
 
   // 方案A：建立节点及子孙的最大页码映射（容器用子孙冒泡，叶子用坐标推算）
   const nodeLastPage = buildNodeLastPageMap(nodePlacements);
@@ -245,7 +247,7 @@ export function expandSpillPlacements(
     // - 叶子节点（如 IMG）：子孙 = 自身，靠 lastPageByCoord 推算跨页数
     const lastPageByMap = nodeLastPage.get(p.node._origEl) || p.page;
     const lastPageByCoord = rowBackgroundRects
-      ? findPageForY(nodeBottomPx - 0.001, pageStartOffsets)
+      ? findPageForY(nodeBottomPx - 0.001)
       : Math.ceil((nodeBottomPx - pageContentTopPx) / contentHeightPx) +
         p.page -
         1;
@@ -381,37 +383,6 @@ function buildPageBoundaries(nodes, contentHeightPx, repeatHeader) {
 }
 
 /**
- * 根据全局 y 坐标在 pageStartOffsets 中查找节点所属页码。
- *
- * 查找规则：
- *   找满足 pageContentTopPx <= y < pageActualBottomPx 的页。
- *   如果 y 落在两页之间的 gap（text/avoid 换页后旧页底部 < 新页顶部）：
- *     取第一个 pageContentTopPx > y 的页（即 gap 之后的下一页）。
- *   如果 y 超出所有页范围，返回最后一页。
- *
- * @param {number} y
- * @param {Map}    pageStartOffsets
- * @returns {number} page number (1-based)
- */
-function findPageForY(y, pageStartOffsets) {
-  let fallback = 1;
-  for (const [page, info] of pageStartOffsets) {
-    if (y >= info.pageContentTopPx && y < info.pageActualBottomPx) {
-      return page;
-    }
-
-    // gap 情况：y < pageContentTopPx 意味着 y 落在上一页结束和本页开始之间
-    if (y < info.pageContentTopPx) {
-      return page;
-    }
-
-    fallback = page;
-  }
-
-  return fallback;
-}
-
-/**
  * 构建 repeat-header 副本集合，并将副本 placements 推入 nodePlacements。
  *
  * 核心逻辑：对每个表格，找出它的数据行（非 thead 节点）出现在哪些页，
@@ -431,6 +402,7 @@ export function buildRepeatHeaderPageSet(
 
   if (!repeatHeader) return repeatHeaderPageMap;
 
+  const findPageForY = createPageLookup(pageStartOffsets);
   // 一次遍历：建立 origEl → meta、origEl → firstPage、origEl → 数据行所在页集合
   const headerMetaByEl = new Map();
   const headerFirstPage = new Map();
@@ -446,13 +418,13 @@ export function buildRepeatHeaderPageSet(
     // 记录 headerNode 本身的 firstPage
     if (!headerMetaByEl.has(el)) {
       headerMetaByEl.set(el, headerMeta);
-      headerFirstPage.set(el, findPageForY(node.y, pageStartOffsets));
+      headerFirstPage.set(el, findPageForY(node.y));
       headerDataPages.set(el, new Set());
     }
 
     // 非 thead 节点：记录其所在页为该表格的数据行页
     if (!headerMeta.headerNode._origEl.contains(node._origEl)) {
-      const page = findPageForY(node.y, pageStartOffsets);
+      const page = findPageForY(node.y);
       headerDataPages.get(el).add(page);
     }
   }
@@ -499,6 +471,7 @@ export function buildRepeatHeaderPageSet(
  */
 function assignPlacements(nodes, pageStartOffsets, repeatHeader) {
   const nodePlacements = [];
+  const findPageForY = createPageLookup(pageStartOffsets);
 
   const repeatHeaderPageMap = buildRepeatHeaderPageSet(
     nodes,
@@ -511,7 +484,7 @@ function assignPlacements(nodes, pageStartOffsets, repeatHeader) {
     const node = nodes[i];
     const headerMeta = repeatHeader?.getHeaderMetaForNode(node);
 
-    const page = findPageForY(node.y, pageStartOffsets);
+    const page = findPageForY(node.y);
     const pageInfo = pageStartOffsets.get(page);
     const offsetYpx = pageInfo ? pageInfo.pageContentTopPx : 0;
 

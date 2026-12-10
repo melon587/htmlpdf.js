@@ -2,6 +2,10 @@
  * @file main.js
  * htmlpdf 主入口：HTML → PDF 转换流程编排
  *
+ * worker:false 全部主线程；worker:true 在 Worker 分页。
+ * 有文档回调时主线程绘制与输出，否则将绘制快照交给 Worker。
+ * DOM 克隆、测量及 Canvas 资源准备始终在主线程。
+ *
  * htmlpdf(element, options)
  * ├─ 1. initContext()              初始化 jsPDF、计算页面尺寸
  * ├─ 2. cloneDocument()            克隆 DOM 到 iframe，注入字体
@@ -39,6 +43,8 @@ import {
   validateWorkerOptions,
   renderInWorker,
   convertWorkerOutput,
+  preparePaginationSnapshot,
+  restorePaginationPlan,
 } from './worker';
 
 /** 进度追踪器，返回 tick(stage, progress)，支持 debug 计时和 onProgress 回调 */
@@ -47,55 +53,43 @@ function initProgressTracker(options) {
   const startTime = performance.now();
   let lastT = startTime;
 
-  return function tick(stage, progress) {
+  function tick(stage, progress, workerDuration) {
     const now = performance.now();
     if (debug) {
       const total = (now - startTime).toFixed(1);
       const delta = (now - lastT).toFixed(1);
-      console.log(`[htmlpdf] ${stage}: ${total}ms (+${delta}ms)`);
+      const detail =
+        typeof workerDuration === 'number'
+          ? ` [worker execution: ${workerDuration.toFixed(1)}ms]`
+          : '';
+      console.log(`[htmlpdf] ${stage}: ${total}ms (+${delta}ms)${detail}`);
     }
 
     if (onProgress) onProgress({ stage, progress });
 
     lastT = now;
-  };
-}
-
-/**
- * 将 HTML 元素转换为 PDF
- *
- * @param {Element} element - 要转换的 DOM 元素
- * @param {Object} [options]
- * @param {string} [options.output='blob'] - 'blob' | 'dataurl' | 'arraybuffer'
- * @param {string} [options.format='a4'] - 页面格式
- * @param {string} [options.orientation='portrait'] - 'portrait' | 'landscape'
- * @param {number} [options.margin=0] - 页边距（px）
- * @param {boolean} [options.compress=true] - 是否压缩
- * @param {Object} [options.header] - { height: mm, render: (doc, info) => void }
- * @param {Object} [options.footer] - { height: mm, render: (doc, info) => void }
- * @param {Array}  [options.fonts] - 字体配置数组
- * @param {Array}  [options.tables] - 表格配置数组 [{ selector, repeatHeader, pageBreakBorder }]
- * @param {boolean} [options.debug=false] - 输出分段计时日志
- * @param {boolean} [options.worker=false] - 将 PDF 绘制与输出放入 Worker
- * @param {Function} [options.onProgress] - ({ stage, progress: 0~1 }) => void
- * @param {Function} [options.beforeOutput] - (doc, { totalPages, ctx }) => void | Promise<void>
- * @returns {Promise<Blob|string|ArrayBuffer>}
- */
-export async function htmlpdf(element, options = {}) {
-  const tick = initProgressTracker(options);
-  const { worker = false } = options;
-
-  if (worker) {
-    return htmlpdfWorker(element, options, tick);
   }
 
-  return htmlpdfMain(element, options, tick);
+  /**
+   * 输出耗时明细，不推进阶段进度或重复累计时间。
+   * @param {string} label - 测量范围
+   * @param {number} duration - 持续时间（ms）
+   * @returns {void}
+   */
+  tick.logTiming = (label, duration) => {
+    if (debug)
+      console.log(
+        `[htmlpdf] ${label}: ${duration.toFixed(1)}ms (detail, included in total)`,
+      );
+  };
+
+  return tick;
 }
 
 /**
- * 共用 DOM 克隆、资源准备和分页流程，不判断执行模式。
+ * 共用 DOM 克隆、资源准备及表格配置处理，不执行分页。
  * @param {Object} params - 元素、配置、上下文、进度和可选字体注册函数
- * @returns {Promise<Object>} 共用绘制输入
+ * @returns {Promise<Object>} 共用分页输入及字体配置
  */
 async function prepareExport({ element, options, ctx, tick, registerFonts }) {
   const { fonts = [], tables = [] } = options;
@@ -120,6 +114,44 @@ async function prepareExport({ element, options, ctx, tick, registerFonts }) {
   const repeatHeader = initRepeatHeader(nodes, tables);
   // 构建 pageBreakLines 映射（WeakMap，不污染 node）
   const pageBreakBorderMap = getPageBreakLinesMap(nodes, tables);
+
+  return { nodes, ctx, fonts, repeatHeader, pageBreakBorderMap };
+}
+
+/**
+ * 在 Worker 分页并恢复原节点关联，供完整 Worker 与混合模式共用。
+ * @param {Object} input - 共用准备阶段的分页输入
+ * @param {Function} tick - 统一进度追踪器
+ * @returns {Promise<Object>} 共用绘制输入
+ */
+async function paginateInWorker(input, tick) {
+  const { nodes, ctx, fonts, pageBreakBorderMap } = input;
+  const snapshotStarted = performance.now();
+  const snapshot = preparePaginationSnapshot(input);
+  tick.logTiming(
+    'main pagination snapshot',
+    performance.now() - snapshotStarted,
+  );
+  const plan = await renderInWorker(snapshot, tick, 'paginate');
+  const restoreStarted = performance.now();
+  const paginationInput = restorePaginationPlan(plan, nodes);
+  tick.logTiming(
+    'main restore pagination plan',
+    performance.now() - restoreStarted,
+  );
+  tick('paginate', 0.7);
+
+  return { ctx, fonts, pageBreakBorderMap, ...paginationInput };
+}
+
+/**
+ * 在主线程分页并计算跨页闭合线，保留既有阶段计时边界。
+ * @param {Object} input - 共用准备阶段的分页输入
+ * @param {Function} tick - 统一进度追踪器
+ * @returns {Object} 共用绘制输入
+ */
+function paginateOnMain(input, tick) {
+  const { nodes, ctx, fonts, repeatHeader, pageBreakBorderMap } = input;
 
   // 使用流式分页计算渲染方案
   const { totalPages, allPlacements } = streamPaginate({
@@ -149,26 +181,47 @@ async function prepareExport({ element, options, ctx, tick, registerFonts }) {
 }
 
 /**
- * 在主线程注册字体、绘制 PDF 并执行输出回调。
+ * 全部在主线程分页、绘制和输出。
  * @param {Element} element - 导出目标元素
  * @param {Object} options - 导出配置
  * @param {Function} tick - 统一进度追踪器
  * @returns {Promise<Blob|string|ArrayBuffer>} PDF 数据
  */
-async function htmlpdfMain(element, options, tick) {
+function htmlpdfMain(element, options, tick) {
+  return renderOnMain({ element, options, tick, paginate: paginateOnMain });
+}
+
+/**
+ * 混合模式：Worker 分页，主线程使用真实文档绘制、执行回调和输出。
+ * @param {Element} element - 导出目标元素
+ * @param {Object} options - 导出配置
+ * @param {Function} tick - 统一进度追踪器
+ * @returns {Promise<Blob|string|ArrayBuffer>} PDF 数据
+ */
+function htmlpdfHybrid(element, options, tick) {
+  return renderOnMain({ element, options, tick, paginate: paginateInWorker });
+}
+
+/**
+ * 共用主线程文档生命周期，由调用方指定分页执行位置。
+ * @param {Object} params - 元素、配置、追踪器及分页函数
+ * @returns {Promise<Blob|string|ArrayBuffer>} PDF 数据
+ */
+async function renderOnMain({ element, options, tick, paginate }) {
   const { output = 'blob', header, footer } = options;
 
   const ctx = initContext(element, options);
 
   const { doc } = ctx;
 
-  const renderInput = await prepareExport({
+  const paginationInput = await prepareExport({
     element,
     options,
     ctx,
     tick,
     registerFonts: (fonts) => injectFontsToJsPDF(ctx, fonts),
   });
+  const renderInput = await paginate(paginationInput, tick);
   const { totalPages } = renderInput;
 
   renderDocument(renderInput);
@@ -195,23 +248,67 @@ async function htmlpdfMain(element, options, tick) {
  * @returns {Promise<Blob|string|ArrayBuffer>} PDF 数据
  */
 async function htmlpdfWorker(element, options, tick) {
-  validateWorkerOptions(options);
-
   const { output = 'blob' } = options;
 
   const rootWidth = element.getBoundingClientRect().width;
 
   const ctx = createContext(rootWidth, options, false);
 
-  const renderInput = await prepareExport({ element, options, ctx, tick });
+  const paginationInput = await prepareExport({ element, options, ctx, tick });
+  const renderInput = await paginateInWorker(paginationInput, tick);
 
+  const snapshotStarted = performance.now();
   const snapshot = await prepareWorkerSnapshot({
     ...renderInput,
     rootWidth,
     options,
   });
+  tick.logTiming(
+    'main render snapshot (includes raster preparation)',
+    performance.now() - snapshotStarted,
+  );
 
   const buffer = await renderInWorker(snapshot, tick);
 
   return convertWorkerOutput(buffer, output);
+}
+
+/**
+ * 将 HTML 元素转换为 PDF
+ *
+ * @param {Element} element - 要转换的 DOM 元素
+ * @param {Object} [options]
+ * @param {string} [options.output='blob'] - 'blob' | 'dataurl' | 'arraybuffer'
+ * @param {string} [options.format='a4'] - 页面格式
+ * @param {string} [options.orientation='portrait'] - 'portrait' | 'landscape'
+ * @param {number} [options.margin=0] - 页边距（px）
+ * @param {boolean} [options.compress=true] - 是否压缩
+ * @param {Object} [options.header] - { height: mm, render: (doc, info) => void }
+ * @param {Object} [options.footer] - { height: mm, render: (doc, info) => void }
+ * @param {Array}  [options.fonts] - 字体配置数组
+ * @param {Array}  [options.tables] - 表格配置数组 [{ selector, repeatHeader, pageBreakBorder }]
+ * @param {boolean} [options.debug=false] - 输出分段计时日志
+ * @param {boolean} [options.worker=false] - Worker 分页；无文档回调时同时在 Worker 绘制与输出
+ * @param {Function} [options.onProgress] - ({ stage, progress: 0~1 }) => void
+ * @param {Function} [options.beforeOutput] - (doc, { totalPages, ctx }) => void | Promise<void>
+ * @returns {Promise<Blob|string|ArrayBuffer>}
+ */
+export async function htmlpdf(element, options = {}) {
+  const tick = initProgressTracker(options);
+  const { worker = false, header, footer, beforeOutput } = options;
+
+  if (worker) {
+    validateWorkerOptions();
+    if (
+      typeof header?.render === 'function' ||
+      typeof footer?.render === 'function' ||
+      typeof beforeOutput === 'function'
+    ) {
+      return htmlpdfHybrid(element, options, tick);
+    }
+
+    return htmlpdfWorker(element, options, tick);
+  }
+
+  return htmlpdfMain(element, options, tick);
 }
