@@ -45,7 +45,7 @@ export async function fetchFontAsBase64(url) {
  * @param {Object} config - 字体配置对象
  * @returns {Promise<string|null>}
  */
-async function getFontBase64(config) {
+export async function getFontBase64(config) {
   if (config.fontBase64) return config.fontBase64;
 
   if (config.fontUrl) {

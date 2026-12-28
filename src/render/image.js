@@ -12,8 +12,8 @@ import { canvasToDataUrl, parsePx } from '../utils';
  * @param {Object} ctx       - 渲染上下文
  * @param {number} offsetYpx - 当前页内容区起始全局 y（px）
  */
-function drawImage({ node, ctx, offsetYpx = 0 }) {
-  const { doc, contentHeightPx, toPdfX, toPdfY, toMM } = ctx;
+export function prepareImage({ node, ctx, offsetYpx = 0 }) {
+  const { contentHeightPx, toPdfX, toPdfY, toMM } = ctx;
   const srcCanvas = node._srcCanvas;
   if (srcCanvas === null || srcCanvas === undefined) return;
 
@@ -67,10 +67,27 @@ function drawImage({ node, ctx, offsetYpx = 0 }) {
 
   const dataUrl = canvasToDataUrl(cropCanvas, format === 'PNG');
 
-  try {
-    doc.addImage(dataUrl, format, pdfX, pdfY, pdfW, pdfH);
-  } catch (e) {
-    console.warn('[htmlpdf] addImage failed:', e);
+  return { dataUrl, format, x: pdfX, y: pdfY, width: pdfW, height: pdfH };
+}
+
+/**
+ * 绘制已准备的图片片段，主线程路径按需生成片段
+ * @param {Object} params - 节点、上下文与跨页偏移
+ * @returns {void}
+ */
+function drawImage(params) {
+  const { ctx } = params;
+  const image = ctx.rasterResources
+    ? ctx.rasterResources.image
+    : prepareImage(params);
+
+  if (image) {
+    const { dataUrl, format, x, y, width, height } = image;
+    try {
+      ctx.doc.addImage(dataUrl, format, x, y, width, height);
+    } catch (e) {
+      console.warn('[htmlpdf] addImage failed:', e);
+    }
   }
 }
 

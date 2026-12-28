@@ -70,7 +70,8 @@ export const TABLE_TAGS = new Set([
  *
  * 一次遍历完成四件事：
  *   1. tableCollapseMap: table → isCollapse（boolean）
- *   2. tableAllCells:    table → { el, rect, brw, bbw }[]（按文档序）
+ *   2. tableAllCells:    table → { bottom, right } 边缘坐标索引
+ *      bottom 桶内按文档序，right 桶内使用纵向区间树
  *      brw = borderRightWidth，bbw = borderBottomWidth（字符串，如 "1px"）
  *   3. cellRectMap:      cell  → DOMRect（O(1) 坐标查询）
  *   4. cellStyleMap:     cell  → { brw, bbw }（O(1) border 查询，无需再调
@@ -96,8 +97,11 @@ function buildTableCache(cloneRoot, win) {
       win.getComputedStyle(table).borderCollapse === 'collapse';
     tableCollapseMap.set(table, isCollapse);
 
-    const cells = [...table.querySelectorAll('td,th')].map((el) => {
-      const rect = el.getBoundingClientRect();
+    const edges = { bottom: new Map(), right: new Map() };
+    [...table.querySelectorAll('td,th')].forEach((el, index) => {
+      const { left, top, right, bottom, width, height } =
+        el.getBoundingClientRect();
+      const rect = { left, top, right, bottom, width, height };
       const cs = win.getComputedStyle(el);
       const brw = cs.borderRightWidth;
       const bbw = cs.borderBottomWidth;
@@ -105,9 +109,22 @@ function buildTableCache(cloneRoot, win) {
       cellStyleMap.set(el, { brw, bbw });
       cellTableMap.set(el, table);
 
-      return { el, rect, brw, bbw };
+      const cell = { el, rect, brw, bbw, index };
+      for (const edge of ['bottom', 'right']) {
+        const key = Math.floor(rect[edge]);
+        const bucket = edges[edge].get(key);
+        if (bucket) {
+          bucket.push(cell);
+        } else {
+          edges[edge].set(key, [cell]);
+        }
+      }
     });
-    tableAllCells.set(table, cells);
+    for (const [key, bucket] of edges.right) {
+      edges.right.set(key, buildRightEdgeIndex(bucket));
+    }
+
+    tableAllCells.set(table, edges);
   }
 
   return {
@@ -140,14 +157,113 @@ function isCollapseTable(cellEl, tableCache) {
 const COORD_EPS = 1;
 
 /**
+ * 构建按顶部坐标排序的平衡区间树，缓存子树最大底部坐标。
+ * @param {Array<Object>} cells - 已按顶部坐标排序的单元格
+ * @param {number} start - 子区间起点（含）
+ * @param {number} end - 子区间终点（不含）
+ * @returns {Object|null} 区间树节点
+ */
+function buildIntervalTree(cells, start, end) {
+  if (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    const cell = cells[middle];
+    const left = buildIntervalTree(cells, start, middle);
+    const right = buildIntervalTree(cells, middle + 1, end);
+
+    return {
+      cell,
+      left,
+      right,
+      minTop: cells[start].rect.top,
+      maxBottom: Math.max(
+        cell.rect.bottom,
+        left?.maxBottom ?? -Infinity,
+        right?.maxBottom ?? -Infinity,
+      ),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 为一个右边缘坐标桶建立纵向区间索引，不改变原桶的文档顺序。
+ * @param {Array<Object>} cells - 同一右边缘坐标桶的单元格
+ * @returns {Object|null} 区间索引根节点
+ */
+export function buildRightEdgeIndex(cells) {
+  const sorted = [...cells].sort((a, b) => a.rect.top - b.rect.top);
+
+  return buildIntervalTree(sorted, 0, sorted.length);
+}
+
+/**
+ * 剪枝查找完整覆盖目标高度的左邻，多个候选仍取最小文档序。
+ * @param {Object|null} tree - 右边缘桶的纵向区间索引
+ * @param {Object} target - 目标单元格及测量矩形 { cellEl, cellRect }
+ * @param {Object|null} neighbor - 已找到的最早候选
+ * @returns {Object|null} 有非零右边框的最早左邻
+ */
+export function getCoveringLeftCell(tree, target, neighbor = null) {
+  const { cellEl, cellRect } = target;
+  if (
+    tree &&
+    tree.minTop <= cellRect.top + COORD_EPS &&
+    tree.maxBottom >= cellRect.bottom - COORD_EPS
+  ) {
+    const { cell, left, right } = tree;
+    const { el, rect, brw, index } = cell;
+    let earliest = neighbor;
+    if (
+      el !== cellEl &&
+      Math.abs(rect.right - cellRect.left) <= COORD_EPS &&
+      rect.top <= cellRect.top + COORD_EPS &&
+      rect.bottom >= cellRect.bottom - COORD_EPS &&
+      brw !== '0px' &&
+      (earliest === null || index < earliest.index)
+    ) {
+      earliest = cell;
+    }
+
+    earliest = getCoveringLeftCell(left, target, earliest);
+
+    return getCoveringLeftCell(right, target, earliest);
+  }
+
+  return neighbor;
+}
+
+/**
+ * 收集容差范围内边缘坐标桶的候选单元格，精确匹配仍由调用方判断。
+ * @param {Map} edgeMap - 按边缘坐标向下取整建立的索引
+ * @param {number} coordinate - 当前单元格的目标边缘坐标
+ * @returns {Array} 候选单元格（跨桶不保证文档序）
+ */
+function getEdgeCandidates(edgeMap, coordinate) {
+  const candidates = [];
+  for (
+    let key = Math.floor(coordinate - COORD_EPS);
+    key <= Math.floor(coordinate + COORD_EPS);
+    key += 1
+  ) {
+    const bucket = edgeMap.get(key);
+    if (bucket) candidates.push(...bucket);
+  }
+
+  return candidates;
+}
+
+/**
  * 返回"左边紧贴当前格子"的单元格的 borderRightWidth。
  *
  * 先在同一 TR 的兄弟中查找（普通情况，O(cols)）；
- * 找不到时在整张 table 的缓存格子列表中查找 rowspan 跨行格子：
+ * 找不到时在右边缘桶的纵向区间索引中查找 rowspan 跨行格子：
  *   - rect.right ≈ cellRect.left（横向紧贴）
  *   - 该格子纵向覆盖 cellEl（rowspan 跨越当前行）
  *
  * 所有坐标与 border 均来自缓存，无额外 layout / getComputedStyle 触发。
+ * @param {Object} options - 单元格、测量矩形及表格缓存
+ * @returns {string} 左邻的右边框宽度，未找到时为 0px
  */
 function getPrevCellBorderRight({
   cellEl,
@@ -173,19 +289,22 @@ function getPrevCellBorderRight({
     }
   }
 
-  // 2. 同 TR 未找到时，在整张 table 查 rowspan 跨行格子
+  // 2. 同 TR 未找到时，剪掉不可能纵向覆盖目标的整段候选
   const table = cellTableMap.get(cellEl);
 
   if (table) {
-    for (const { el, rect, brw } of tableAllCells.get(table) ?? []) {
-      if (el === cellEl) continue;
-
-      const hMatch = Math.abs(rect.right - cellRect.left) <= COORD_EPS;
-      const vCovers =
-        rect.top <= cellRect.top + COORD_EPS &&
-        rect.bottom >= cellRect.bottom - COORD_EPS;
-      if (hMatch && vCovers && brw !== '0px') return brw;
+    const { right } = tableAllCells.get(table);
+    const target = { cellEl, cellRect };
+    let neighbor = null;
+    for (
+      let key = Math.floor(cellRect.left - COORD_EPS);
+      key <= Math.floor(cellRect.left + COORD_EPS);
+      key += 1
+    ) {
+      neighbor = getCoveringLeftCell(right.get(key), target, neighbor);
     }
+
+    if (neighbor) return neighbor.brw;
   }
 
   return '0px';
@@ -210,7 +329,12 @@ function getPrevRowCellBorderBottom({
   const table = cellTableMap.get(cellEl);
 
   if (table) {
-    for (const { el, rect, bbw } of tableAllCells.get(table) ?? []) {
+    let neighbor = null;
+    for (const cell of getEdgeCandidates(
+      tableAllCells.get(table).bottom,
+      cellRect.top,
+    )) {
+      const { el, rect, bbw, index } = cell;
       if (el === cellEl) continue;
 
       const vMatch = Math.abs(rect.bottom - cellRect.top) <= COORD_EPS;
@@ -218,8 +342,16 @@ function getPrevRowCellBorderBottom({
         rect.left < cellRect.right - COORD_EPS &&
         rect.right > cellRect.left + COORD_EPS;
 
-      if (vMatch && hOverlap && bbw !== '0px') return bbw;
+      if (
+        vMatch &&
+        hOverlap &&
+        bbw !== '0px' &&
+        (neighbor === null || index < neighbor.index)
+      ) {
+        neighbor = cell;
+      }
     }
+    if (neighbor) return neighbor.bbw;
   }
 
   return '0px';
@@ -362,6 +494,31 @@ function getCellRowSpan(tag, isPseudo, origEl) {
 }
 
 /**
+ * 读取行内直属单元格的完整背景区域，坐标相对于行原点。
+ * @param {Element} measEl - 克隆行元素
+ * @param {Object} rect - 行测量矩形
+ * @param {WeakMap} cellRectMap - 已测量的单元格矩形
+ * @returns {Array<Object>} 不包含嵌套表格的单元格区域
+ */
+function getRowBackgroundRects(measEl, rect, cellRectMap) {
+  const rects = [];
+  for (const child of measEl.children) {
+    if (CELL_TAGS.has(child.tagName)) {
+      const cell = cellRectMap.get(child) ?? child.getBoundingClientRect();
+      const { left, top, width, height } = cell;
+      rects.push({
+        x: left - rect.left,
+        y: top - rect.top,
+        width,
+        height,
+      });
+    }
+  }
+
+  return rects;
+}
+
+/**
  * 判断元素是否应作为 overflow clip 祖先被收集。
  *
  * 普通元素：computed overflow 为 hidden/scroll/auto 时收集。
@@ -482,7 +639,8 @@ function getFormMeta(tag, isPseudo, origEl) {
  * @param {Element|null} origEl              - 原始 DOM 元素；伪元素传 null
  * @param {Element}      measEl              - iframe 内的克隆元素（用于测量）
  * @param {DOMRect}      rootRect            - 根元素边界（坐标原点）
- * @param {Window}       win                 - 测量窗口
+ * @param {CSSStyleDeclaration} style        - 当前遍历已读取的样式
+ * @param {DOMRect}      rect                - 当前遍历已测量的矩形
  * @param {Object}       tableCache          - buildTableCache() 返回的缓存
  * @param {Array}        overflowClipAncestors - 已推导好的 clip 祖先数组
  * @returns {Object} 元素节点 {type, x, y, width, height, style, ...}
@@ -491,17 +649,15 @@ function parseElement({
   origEl,
   measEl,
   rootRect,
-  win,
+  style,
+  rect,
   tableCache,
   overflowClipAncestors,
 }) {
-  const style = win.getComputedStyle(measEl);
-
   // 检测是否是物化的伪元素
   const isPseudo = measEl.hasAttribute('data-pseudo');
 
-  // 测量位置（伪元素的位置由浏览器自然布局决定）
-  const rect = measEl.getBoundingClientRect();
+  // 复用测量位置（伪元素的位置仍由浏览器自然布局决定）
   const x = rect.left - rootRect.left;
   const y = rect.top - rootRect.top;
 
@@ -537,6 +693,9 @@ function parseElement({
     y,
     width: rect.width,
     height: rect.height,
+    ...(tag === 'TR' && isPseudo === false
+      ? { rowBackgroundRects: getRowBackgroundRects(measEl, rect, cellRectMap) }
+      : {}),
     rowSpanChildMaxHeight: calcRowSpanChildMaxHeight(
       tag,
       isPseudo,
@@ -685,7 +844,8 @@ function processMultilineText({
  * @param {Text}    opts.textNode              - 原始 DOM 文本节点
  * @param {Element} opts.measParent            - 克隆树父元素（用于测量坐标和读取样式）
  * @param {DOMRect} opts.rootRect              - 克隆根元素 getBoundingClientRect()
- * @param {Window}  opts.win                   - iframe window
+ * @param {CSSStyleDeclaration} opts.style    - 当前父元素已读取的样式
+ * @param {Range} opts.docRange               - 本次解析复用的 Range
  * @param {Element} opts.origParent            - 原始树父元素（用于 _origEl）
  * @param {Array}   opts.overflowClipAncestors - overflow:hidden 祖先链
  * @returns {Array} 文本节点列表（单行返回长度为 1 的数组，多行返回多个）
@@ -694,15 +854,14 @@ function parseTextNode({
   textNode,
   measParent,
   rootRect,
-  win,
+  style,
+  docRange,
   origParent,
   overflowClipAncestors,
 }) {
   const raw = textNode.textContent;
 
   if (raw && raw.trim()) {
-    const style = win.getComputedStyle(measParent);
-
     // 规范化文本：折叠 HTML 源码里的连续普通空白（不含 \u00a0），与浏览器 white-space:normal 行为一致
     // \u00a0（&nbsp;）是不可折叠空格，浏览器不会折叠，须单独保留
     const normalizedText = raw.replace(/[ \t\r\n\f]+/g, ' ').trim();
@@ -722,8 +881,6 @@ function parseTextNode({
       direction: style.direction,
       opacity: style.opacity,
     };
-
-    const docRange = win.document.createRange();
 
     // 测量整个文本节点的坐标
     docRange.setStart(textNode, 0);
@@ -775,20 +932,26 @@ function parseTextNode({
  * 初始化 DFS 遍历上下文。
  *
  * @param {Element} cloneRoot - iframe 内的克隆根元素
- * @returns {{ measWin, rootRect, tableCache, clipAncestorCache, nodes }}
+ * @returns {{ measWin, rootRect, tableCache, clipAncestorCache, docRange, nodes }}
  */
 function initTraversal(cloneRoot) {
   const measWin = cloneRoot.ownerDocument.defaultView;
   const rootRect = cloneRoot.getBoundingClientRect();
   const tableCache = buildTableCache(cloneRoot, measWin);
-
   // clipAncestorCache: measEl → 该节点的子节点所应看到的 clip 祖先数组
   // （即：当前节点若是 clip 祖先则 prepend 自身，否则复用父节点数组）
   const clipAncestorCache = new WeakMap();
   // 根节点不是 clip 上下文，初始化为空数组
   clipAncestorCache.set(cloneRoot, []);
 
-  return { measWin, rootRect, tableCache, clipAncestorCache, nodes: [] };
+  return {
+    measWin,
+    rootRect,
+    tableCache,
+    clipAncestorCache,
+    docRange: null,
+    nodes: [],
+  };
 }
 
 /**
@@ -820,14 +983,16 @@ function traverseNode(origEl, measEl, ctx) {
   const style = measWin.getComputedStyle(measEl);
   if (!isVisible(style)) return;
 
+  const rect =
+    tableCache.cellRectMap.get(measEl) ?? measEl.getBoundingClientRect();
+
   // 从父节点缓存取祖先数组（父节点保证先于当前节点遍历）
   const parentAncestors = clipAncestorCache.get(measEl.parentElement) ?? [];
 
   // 当前节点是否是 clip 祖先？是则 prepend 自身 entry（子节点需要看到它）
   let childAncestors;
   if (shouldCollectAsClipAncestor(measEl, style)) {
-    const r = measEl.getBoundingClientRect();
-    childAncestors = [makeClipEntry(style, r, rootRect), ...parentAncestors];
+    childAncestors = [makeClipEntry(style, rect, rootRect), ...parentAncestors];
   } else {
     childAncestors = parentAncestors;
   }
@@ -840,12 +1005,12 @@ function traverseNode(origEl, measEl, ctx) {
       origEl,
       measEl,
       rootRect,
-      win: measWin,
+      style,
+      rect,
       tableCache,
       overflowClipAncestors: parentAncestors,
     }),
   );
-
   const measChildren = measEl.childNodes;
   // 伪元素没有原始子节点，origChildren 为空 NodeList
   const origChildren = origEl ? origEl.childNodes : [];
@@ -872,13 +1037,23 @@ function traverseNode(origEl, measEl, ctx) {
     }
   }
 
-  // 解析文本节点并追加到 nodes
+  /**
+   * 复用当前元素样式和解析 Range，将文本节点追加到结果。
+   * @param {Text} measChild - 克隆文本节点
+   * @param {Element|null} origParent - 原始父元素
+   * @returns {void}
+   */
   function pushTextNodes(measChild, origParent) {
+    if (measChild.textContent && measChild.textContent.trim()) {
+      ctx.docRange ??= measWin.document.createRange();
+    }
+
     const textNodes = parseTextNode({
       textNode: measChild,
       measParent: measEl,
       rootRect,
-      win: measWin,
+      style,
+      docRange: ctx.docRange,
       origParent,
       overflowClipAncestors: childAncestors,
     });
