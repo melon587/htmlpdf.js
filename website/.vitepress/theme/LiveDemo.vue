@@ -15,7 +15,8 @@
       <h1>htmlpdf Export Test</h1>
       <p>
         This is a plain text paragraph for testing text rendering. It includes
-        <strong>bold</strong> and <em>italic</em> text.
+        <strong>bold</strong>, <em>italic</em>, <u>underline</u> and
+        <s>strikethrough</s> text.
       </p>
 
       <!-- 连字符分隔单词测试（类似 CSRNIY28.2, SWSUPPORT-Programing） -->
@@ -1513,12 +1514,14 @@
       </table>
 
       <!-- 图片跨页裁切测试：图片足够高，预期在第一页显示上半部分，第二页显示下半部分 -->
-      <div style="margin-top: 16px">
+      <div
+        page-break
+        style="margin-top: 16px"
+      >
         <p style="font-size: 13px; color: #444; margin-bottom: 8px">
           Image cross-page cropping test (tall image):
         </p>
         <img
-          page-break
           src="https://p7.itc.cn/images01/20220226/e5c1fe5d2ec94f6f8b168b4198ba87cc.png"
           crossorigin="anonymous"
           style="
@@ -2129,17 +2132,24 @@
           ></div>
         </div>
 
-        <p style="margin-top: 12px; font-weight: bold">（圆角矩形）</p>
+        <!-- 简单椭圆/圆角：纯背景色 + border，无子元素，用于隔离白缝 -->
+        <p style="margin-top: 24px; font-weight: bold">
+          简单圆角（纯背景+border，无子元素）
+        </p>
+        <div
+          style="
+            width: 200px;
+            height: 60px;
+            border-radius: 30px;
+            background: #e6f7ff;
+            border: 4px solid #1677ff;
+          "
+        ></div>
+
+        <p style="margin-top: 12px; font-weight: bold">
+          double border（圆角矩形）
+        </p>
         <div style="display: flex; gap: 8px">
-          <div
-            style="
-              width: 200px;
-              height: 60px;
-              border-radius: 16px;
-              background: #fff7e6;
-              border: 6px solid #fa8c16;
-            "
-          ></div>
           <div
             style="
               width: 200px;
@@ -2160,16 +2170,10 @@
           ></div>
         </div>
 
-        <p style="margin-top: 12px; font-weight: bold">（直角矩形）</p>
+        <p style="margin-top: 12px; font-weight: bold">
+          double border（直角矩形）
+        </p>
         <div style="display: flex; gap: 8px">
-          <div
-            style="
-              width: 200px;
-              height: 60px;
-              background: #f6ffed;
-              border: 6px solid #52c41a;
-            "
-          ></div>
           <div
             style="
               width: 200px;
@@ -2187,8 +2191,9 @@
             "
           ></div>
         </div>
+      </div>
 
-        <!-- ===== radial-gradient tests ===== -->
+      <!-- ===== radial-gradient tests ===== -->
         <div style="margin-top: 40px">
           <h3 style="font-size: 16px; margin-bottom: 12px">radial-gradient</h3>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
@@ -2581,7 +2586,168 @@
             </div>
           </div>
         </div>
+      <!-- ===== Form Input 测试 ===== -->
+      <div
+        style="
+          margin-top: 40px;
+          padding: 16px;
+          background: #f0f5ff;
+          border: 1px solid #adc6ff;
+          border-radius: 4px;
+        "
+      >
+        <h3 style="color: #1677ff; font-size: 16px; margin-bottom: 16px">
+          Form Input Tests
+        </h3>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+          "
+          pdf-font="noto-sans-sc"
+        >
+          <label style="width: 120px">Text input</label>
+          <input
+            type="text"
+            value="Hello World"
+            style="
+              border: 1px solid #ccc;
+              border-radius: 4px;
+              padding: 5px 8px;
+              font-size: 14px;
+              width: 200px;
+            "
+          />
+        </div>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+          "
+        >
+          <label style="width: 120px">Number input</label>
+          <input
+            type="number"
+            value="42"
+            style="
+              border: 1px solid #ccc;
+              border-radius: 4px;
+              padding: 5px 8px;
+              font-size: 14px;
+              width: 200px;
+            "
+          />
+        </div>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+          "
+          pdf-font="noto-sans-sc"
+        >
+          <label style="width: 120px">Checkbox</label>
+          <span>
+            <input
+              type="checkbox"
+              checked
+            />
+            已选中 &nbsp; <input type="checkbox" /> 未选中
+          </span>
+        </div>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+          "
+          pdf-font="noto-sans-sc"
+        >
+          <label style="width: 120px">Radio</label>
+          <span>
+            <input
+              type="radio"
+              name="r1"
+              checked
+            />
+            选项A &nbsp;
+            <input
+              type="radio"
+              name="r1"
+            />
+            选项B
+          </span>
+        </div>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+          "
+          pdf-font="noto-sans-sc"
+        >
+          <label style="width: 120px">Select</label>
+          <select
+            style="
+              border: 1px solid #ccc;
+              border-radius: 4px;
+              padding: 5px 8px;
+              font-size: 14px;
+              width: 200px;
+            "
+          >
+            <option>北京</option>
+            <option selected>
+              上海上海上海上海上海上海上海上海上海上海上海上海上海上海上海
+            </option>
+            <option>广州</option>
+          </select>
+        </div>
+
+        <div
+          style="
+            margin-bottom: 12px;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            font-size: 14px;
+          "
+        >
+          <label style="width: 120px; padding-top: 4px">Textarea</label>
+          <textarea
+            pdf-font="noto-sans-sc"
+            style="
+              border: 1px solid #ccc;
+              border-radius: 4px;
+              padding: 5px 8px;
+              font-size: 14px;
+              width: 200px;
+              height: 60px;
+            "
+          >
+这是一段备注内容这是一段备注内容这是一段备注内容这是一段备注内容这是一段备注内容这是一段备注内容
+</textarea
+          >
+        </div>
       </div>
+      <!-- ===== Form Input 测试结束 ===== -->
     </div>
   </div>
 </template>
@@ -2651,10 +2817,12 @@ async function onClick() {
   const blob = await htmlpdf(document.getElementById('content'), {
     margin: 5,
     compress: false,
+    debug: true,
     tables: [
       {
         selector: '#rowspan40-table',
         repeatHeader: '#rowspan40-table thead',
+        pageBreakBorder: '1px solid #ccc',
       },
       {
         selector: '#info-table',
@@ -2749,6 +2917,7 @@ async function onClick() {
       height: 10,
       render(doc, { pageNumber, totalPages, pageWidth, margin }) {
         doc.setFontSize(9);
+        doc.setFont('roboto');
         // header 区域: y=0 ~ y=headerHeight(10mm)，文字垂直居中约 y=6.5mm
         const headerY = 10 * 0.65;
         doc.text('htmlpdf Export Test', margin, headerY);
@@ -2761,15 +2930,23 @@ async function onClick() {
       height: 8,
       render(
         doc,
-        { pageNumber, totalPages, pageWidth, pageHeight },
+        { pageNumber, totalPages, pageWidth, pageHeight, margin },
       ) {
         doc.setFontSize(8);
+        doc.setFont('roboto');
         // footer 区域: y=(pageHeight-footerHeight) ~ y=pageHeight，文字垂直居中
         const footerY = pageHeight - 8 * 0.35;
         doc.text(`${pageNumber}  /  ${totalPages}`, pageWidth / 2, footerY, {
           align: 'center',
         });
       },
+    },
+    beforeOutput: (pdf, { totalPages, ctx }) => {
+      console.log(
+        pdf,
+        { totalPages, ctx },
+        'you can do something before output',
+      );
     },
   });
 
@@ -2803,8 +2980,21 @@ body {
 #content {
   width: 800px;
   padding: 24px;
-  border: 1px solid blue;
+  border: 1px solid #ddd;
   background: #fff;
+}
+
+/* VitePress .vp-doc 会把标题 / strong / th 设成 600，htmlpdf 只把 >=700 当粗体 */
+#content h1,
+#content h2,
+#content h3,
+#content h4,
+#content h5,
+#content h6,
+#content strong,
+#content b,
+#content th {
+  font-weight: 700;
 }
 
 h1 {
@@ -2849,6 +3039,7 @@ td {
 th {
   background: #1677ff;
   color: #fff;
+  font-weight: 700;
 }
 
 tr:nth-child(even) td {
@@ -2869,6 +3060,7 @@ tr:nth-child(even) td {
 .rtl-container h3 {
   color: #fa8c16;
   font-size: 18px;
+  font-weight: 700;
   margin-bottom: 8px;
 }
 
